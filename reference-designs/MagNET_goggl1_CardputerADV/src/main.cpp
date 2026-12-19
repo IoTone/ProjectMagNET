@@ -11,6 +11,13 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "net_words.h"
+#include "wx.h"
+#include "sched.h"
+#include "alerts.h"
+#include "quake.h"
+#include "snd.h"
+#include "face.h"
 #include "forth_core.h"
 #include "forth_version.h"
 #include "console.h"
@@ -61,18 +68,35 @@ extern "C" void app_main(void)
     splash_log("keyboard", g_hw.kbd_ok ? "ok" : "fail", g_hw.kbd_ok ? LOG_OK : LOG_FAIL);
 
     if (ext) splash_start();
-    /* P1 adds BLE, WiFi, clock and JMA here, each posting its own line;
-     * the splash waits for them. P0 has nothing more to wait for. */
-    splash_log("WiFi", "P1", LOG_WAIT);
+    /* WiFi after the splash has its gear table (FSD BOOT-5). The splash does
+     * not wait for the join; the status bar will show it (P1). */
+    {
+        char ssid[33] = "";
+        esp_err_t nerr = net_init();
+        wx_init();
+        alerts_init();
+        if (nerr != ESP_OK) splash_log("WiFi", "init fail", LOG_FAIL);
+        else if (kv_get_str("ssid", ssid, sizeof ssid) && ssid[0]) splash_log("WiFi", "joining", LOG_WAIT);   /* SNTP starts when it joins (sched.c) */
+        else splash_log("WiFi", "not set", LOG_WAIT);
+    }
     splash_ready();
 
     words_register();
+    net_register_words();
+    quake_register_words();
+    snd_register_words();
+    wx_register_words();
+    sched_register_words();
+    alerts_register_words();
     if (ext) splash_wait_done();
-    bench_start();
+    face_start();
+    sched_start();
+    eew_start();
+    snd_start();
 
     esp_ota_mark_app_valid_cancel_rollback();   /* this far is far enough */
     con_printf("heap after init: %u free, %u largest\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-    con_print("Try: hw.  heap.  key-ev .  touch-raw  sd-ls  splash\n");
+    con_print("Try: wx.  alerts.  quake.  30 alert-sim  45 quake-sim  eew-sim  mem.  bench  face\n");
     forth_repl(console_getchar, console_putchar);
 }

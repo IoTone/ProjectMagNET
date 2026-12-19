@@ -4,7 +4,11 @@
 The Bluetooth name, OTA target, bundle name and file names use the ASCII form `tenki-dokei`, because
 BLE tools and platform caches handle ASCII names reliably.
 **Platform:** goggl1 firmware on the Cardputer-Adv.
-**Status:** draft, revised 2026-12-18 with your answers to the first review (§14). Nothing is built yet.
+**Status:** draft, revised 2026-12-18 with your answers to the first review (§14), and 2026-12-19 for
+installing under M5Launcher (§11, decisions 12 and 13). P0 bring-up is done (commit `081a780`).
+On the device since 2026-12-19, from P1 to P3 in part: network, clock, location, AMeDAS, forecast,
+r8 warnings, P2PQuake, the EEW link, the takeover screens and a first Platform face. Sound (chime, alarm, quiet hours)
+is in but its loudness is not measured (S6). Not yet: the Forth bundle and OTA port, BLE console, Sky and Clock faces, panel care.
 **Companion:** [`UI-DESIGN-BRIEF.md`](UI-DESIGN-BRIEF.md) covers the look, the faces and the motion.
 This document covers what the device does, where the data comes from, and how the code is split.
 
@@ -81,7 +85,7 @@ on ESPIDFORTH. This is what it gives us:
 | `wx_sched.c`: one scheduler task, backoff, `hud-tick` hook, 200 ms `hud-anim` hook | **Extend** | Becomes `sched.c` with more jobs (§7) and new hooks (§9.3) |
 | `bundle.c`: capture, apply with rollback, store in NVS, re-apply at boot | **As is** | Raise the size cap. Faces plus saver will be 15–25 KB, more than goggl1's 6.7 KB |
 | `ble_console.c` (NUS `ok>` over BLE, 3-minute pairing window) | **Keep, gated** | Only if the DRAM budget allows (§10). Tear BLE down after WiFi is up, as the hive peers do |
-| `ota_mnpkg.c`, `ota_words.c` (signed `.mnpkg`, rollback) | **As is** | New target string `tenki-dokei` |
+| `ota_mnpkg.c`, `ota_words.c` (signed `.mnpkg`, rollback) | **Adapt** | New target string `tenki-dokei`. Under Launcher the verified image goes to the SD card, not to a second slot (§11.1) |
 | `ssd1309.c`, `goggle_words.c` | **Replace** | Two colour TFTs through M5GFX (§8) |
 | `forth/weather-hud/*.fs` | **Port the logic, not the pixels** | `first-rain`, `tmin`/`tmax`, the particle effects in `30-anim.fs` and the freshness rule carry over. Layouts are new |
 
@@ -250,13 +254,17 @@ flash:
 | class20 → class10 → office, with JP and EN names | ~1 900 | codes as u32, plus a string-pool offset | ≈ 45 KB with names |
 | AMeDAS stations measuring temperature | ~920 | id u32, lat/lon as i32 ×10⁴, elems u8, name offsets | ≈ 28 KB |
 
-The tables live in a flash partition (`jmatab`, 128 KB) so that a newer table can be written
-without new firmware. A file `/goggl1/jma/*.bin` on the SD card, if present, overrides them.
-Station moves and municipal mergers are rare; regenerating twice a year is enough.
+The tables are compiled into the app image as `const` data, so they live in flash and cost no
+RAM (about 73 KB of a 1.5 MB image). Launcher cannot create a custom data partition (§11.1), so
+the earlier `jmatab` partition is gone. A file `/tenki-dokei/jma/*.bin` on the SD card, if
+present and newer, overrides the built-in copy, so a table can still be refreshed without new
+firmware. Station moves and municipal mergers are rare; regenerating twice a year is enough.
 
 **Designated cities (政令市).** GSI may return a ward code (e.g. 熊本市中央区 `43101`) where
-JMA's class20 uses the whole city (`4310000`, seen in the live r8 file for 熊本). The lookup
-tries `muniCd+"00"` first, then the parent city code. Spike S2 confirms the full rule.
+JMA's class20 uses the whole city (`4310000`, seen in the live r8 file for 熊本). And 40
+municipalities are split into several class20 areas (八代市西部 `4320211`, 八代市東部 `4320212`).
+So the table maps a `muniCd` to every class20 area that covers it, and the device takes the
+highest tier among them (spike S1 §4). Spike S2 confirms the rule for wards.
 
 ### 5.3 Manual location
 
@@ -276,8 +284,7 @@ tries `muniCd+"00"` first, then the parent city code. Spike S2 confirms the full
 
 | Feed | Endpoint | Size | Poll | Notes |
 |---|---|---|---|---|
-| Warnings change marker | `jma.go.jp/bosai/warning/data/r8/map_time.json` | **48 B** | 60 s | `{"latestControlDatetime":"…Z"}`. Fetch the office file only when this changes |
-| Warnings for one office | `jma.go.jp/bosai/warning/data/r8/{office}.json` | **1.1–1.5 KB** | on change | `warning.class10Items[]` and `class20Items[]`, each with `kinds[{code,status}]`. `status` is 発表 / 継続 / 解除 |
+| Warnings for one office | `jma.go.jp/bosai/warning/data/r8/{office}.json` | **21–27 KB** (304 when unchanged) | 60 s, `If-None-Match` | An array with the latest report of each hazard type (VPWW55–61), each with `warning.class10Items[]` and `class20Items[]` and `kinds[{code,status}]`; `status` is 発表 / 継続 / 解除. Merged and stream-parsed as in spike S1 |
 | Earthquake and tsunami | `api.p2pquake.net/v2/history?codes=551&codes=552&limit=3` | ≈ 0.7 KB per item | 60 s | P2P地震情報: JMA data relayed as JSON. `maxScale`, hypocentre, `points[]` with prefecture and scale |
 | Tsunami (backup) | `jma.go.jp/bosai/tsunami/data/list.json` | 3.7 KB | 120 s | Only used when P2PQuake is down |
 | EEW | `api.wolfx.jp/jma_eew.json`, or a WebSocket (Wolfx or P2PQuake 556) | 0.9 KB | push | §6.4 |
@@ -288,10 +295,9 @@ which most hobby projects and tutorials use, **stopped updating on 2026-05-28**.
 now reads `data/r8/…` (Reiwa 8, the 2026 disaster-information reform). Anything copied from older
 code would look like it works and would never report an alert.
 
-There was also an anomaly: `r8/130000.json` (Tokyo) returned an HTML page with status 200, while
-430000, 270000, 016000 and 471000 returned JSON. Tokyo may be split under r8, or have moved.
-Spike S1 resolves this before any code depends on it. The parser must treat a 200 whose body is
-not JSON as a **failure**, not as "no alerts".
+On 2026-12-18 `r8/130000.json` (Tokyo) returned an HTML page with status 200; a day later it was
+JSON again (spike S1, [`spikes/S1-r8-warnings.md`](spikes/S1-r8-warnings.md)). The parser still
+treats a 200 whose body is not a JSON array as a **failure**, not as "no alerts".
 
 ### 6.2 Tiers
 
@@ -306,12 +312,9 @@ The T1 chime and the takeovers can be changed in Settings (UI-4). The T0 alarm c
 switched off from the keyboard; only `alarm-off` at `ok>` disables it, and the status bar then
 shows a struck-out bell.
 
-**Code table.** The r8 `kinds[].code` values seen in today's national `map.json` were 03, 05, 07,
-10, 12, 13, 14, 15, 16, 20, 23, 24, 26, 29 and 48. Under the pre-2026 scheme, 03 was 大雨警報,
-05 暴風警報, 10 大雨注意報, 14 雷注意報, 15 強風注意報, 16 波浪注意報, 20 濃霧注意報, and 3x were
-特別警報. **Whether r8 kept these meanings is not confirmed.** The JMA page's JS loads the table
-from a file we have not found yet. Spike S1 extracts it into `tools/jma_codes.json`, and that file
-generates `jp_codes.h`. Until then, an unknown code is treated as **T1 with its raw code shown**:
+**Code table.** Spike S1 extracted it from JMA's page script into `tools/jma_codes.json`, which
+generates `jp_codes.h`. Each code has a hazard and a level: 20 注意報 → T2, 30 警報 → T1,
+40 危険警報 → T1, 50 特別警報 → T0. An unknown code is treated as **T1 with its raw code shown**:
 a false chime is better than missing one.
 
 ### 6.3 Sounds
@@ -330,7 +333,8 @@ An original, soft platform-style chime, in the spirit of a Japanese station PA c
 - It plays once per new T1 alert.
 - **Volume:** the default is 35 % of the codec's safe maximum (Diana caps the volume to avoid
   brown-out). Quiet hours use 20 % for the deferred chime at their end.
-- **Synthesis:** computed on the fly in 256-sample blocks at 16 kHz into the I2S DMA. No sample
+- **Synthesis:** computed on the fly in 256-sample blocks at 48 kHz into the I2S DMA (48 kHz
+  stereo is the clock arrangement the ES8311 is known to work with on this board; it has no MCLK pin). No sample
   files and no PSRAM.
 - **Before release**, the motif is played to a few people to check that no one mistakes it for a
   real station or EEW sound. Swapping the notes is a one-line change (`chime-notes` in Forth).
@@ -391,7 +395,7 @@ session exists at a time**. Jobs run in priority order whenever their time has c
 
 | Job | Period | Bytes (measured) | On failure |
 |---|---|---|---|
-| Alerts: `map_time.json` → office file on change | 60 s | 48 B (plus 1.5 KB) | retry every 30 s; after 10 min, "alerts offline" |
+| Alerts: office file with `If-None-Match` | 60 s | 304 with no body; 21–27 KB when changed | retry every 30 s; after 10 min, "alerts offline" |
 | Quakes: P2PQuake history | 60 s | ≈ 2 KB | same |
 | AMeDAS point: `latest_time.txt` → `point/{id}/{YYYYMMDD}_{HH3}.json` | 10 min, at :02 past each 10-min mark | 4–9 KB (grows within the 3 h block) | keep the last value, mark its age |
 | Open-Meteo hourly and daily | 15 min | ≈ 2 KB | goggl1 backoff |
@@ -399,7 +403,7 @@ session exists at a time**. Jobs run in priority order whenever their time has c
 | SNTP | 60 min | — | — |
 | Geolocation and locator | on network join | < 1 KB | retry each second until done (goggl1) |
 
-That is about 3 300 HTTP requests a day, most of them 48-byte change checks. The point JSON is
+That is about 3 300 HTTP requests a day, most of them 304 replies to conditional requests. The point JSON is
 parsed by streaming and **only the newest record is kept**; the device never holds the whole block.
 
 `User-Agent: goggl1-cardputer/<ver>`, with no personal details. All requests are HTTPS except
@@ -586,7 +590,7 @@ real numbers.
 | Task stacks + misc | ~35 | |
 | **Subtotal** | **≈ 254** | of about 320 |
 | BLE (NimBLE, NUS) | 30–40 | Kept (§14). **It does not fit alongside everything above**, so it runs in windows: 3 minutes at boot before WiFi starts, then torn down (hive-peer order). A long press on G0 opens another window later; during that window regular fetches pause, and if RAM is still short the EEW connection pauses too, shown as `EEW ×` on both screens |
-| EEW WebSocket over TLS | ~40 | Always on, so it is budgeted as permanent. It **does not fit with a second TLS fetch at the same time**. Options, decided in spike S3 (now the first spike): a non-TLS WS if a feed offers one, a smaller mbedTLS config for the fetches, or dropping the Forth heap to 16 KB |
+| EEW WebSocket over TLS (Wolfx) | **14 measured** | Always on. A second TLS fetch beside it peaks at 38 KB more and leaves 127 KB free on the P0 build (spike S3, [`spikes/S3-eew-transport.md`](spikes/S3-eew-transport.md)), so none of the fallbacks considered earlier is needed |
 
 Lesson from the Dial: log free and largest heap before NimBLE and before each TLS handshake, and
 fail with a clear message rather than a NULL dereference.
@@ -600,20 +604,30 @@ fail with a clear message rather than a NULL dereference.
   2. The BLE `ok>` window (goggl1), which also works with Switchback.
   Diana's captive portal is not ported. It is not needed when there is a keyboard.
 - Bundles: `send_forth.py --bundle` over USB, or `bundle-begin … bundle-end` over BLE, as in goggl1.
-- Firmware: signed `.mnpkg` through `ota!`, with rollback, as in goggl1. Target
-  `tenki-dokei` (hardware `goggl1-cardputer-adv`). The 8 MB partition layout is below.
+- Firmware: see §11.1.
 
-| Name | Type | Size |
-|---|---|---|
-| nvs | data | 24 KB |
-| otadata | data | 8 KB |
-| phy_init | data | 4 KB |
-| ota_0 / ota_1 | app | 3 MB each |
-| jmatab | data | 128 KB |
-| (spare) | | about 1.8 MB, reserved for a later fonts partition |
+### 11.1 Installing and updating under M5Launcher
 
-M5Launcher users: the integrator's guide §5 flow applies, but OTA and rollback need this project's
-own partition table, so a launcher install is "app only, no OTA".
+The device runs bmorcelli's M5Launcher, so several apps can live on one Cardputer. Launcher owns
+the partition table: it adds an app slot per installed app and can add FAT, SPIFFS or LittleFS
+data partitions, but nothing else. Our `partitions.csv` only applies to a bare esptool flash,
+which would erase Launcher and is not the supported route.
+
+- **Development:** `tools/deploy.sh` builds and installs over USB through Launcher's own serial
+  flasher (`flash overwrite tenki-dokei`). Launcher stays, and the app keeps its slot.
+- **What the app must do under Launcher:** mask and clear the USB-Serial-JTAG interrupts before
+  installing the console driver (Launcher starts apps with a software reset that leaves them on);
+  depend on no partition of its own; keep its files under `/tenki-dokei/` on the SD card.
+- **Updates in the field:** `ota!` downloads the signed `.mnpkg` and checks its signature and
+  target exactly as goggl1 does. It cannot write its own running slot, so it writes the plain
+  image to `/tenki-dokei/update/tenki-dokei.bin` and moves the current one to
+  `tenki-dokei-prev.bin`. The internal screen then says 更新の準備ができました: hold G0 while
+  powering on, open Launcher's SD browser, and install the file; Launcher recognises the name and
+  offers "Update this slot". Rollback is installing `tenki-dokei-prev.bin` the same way.
+- Launcher's own update channels (its OTA catalogue, the WebUI) also work, but they skip our
+  signature check, so the app shows its build hash on the About page for comparison.
+
+---
 
 ---
 
@@ -622,9 +636,9 @@ own partition table, so a launcher install is "app only, no OTA".
 | Phase | Delivers | Verified by |
 |---|---|---|
 | **S. Spikes** (before code) | S1 r8 code table and the Tokyo anomaly; S2 ward and city mapping and postal search; S3 (first) EEW feed transport, terms and the RAM budget for an always-on connection (P2PQuake, Wolfx); S4 DRAM with WiFi, TLS, sprites and Forth; S5 two-panel throughput with SD mounted; S6 ES8311 chime and alarm under IDF with no pop, and how loud the alarm can be before the USB supply browns out | A short note per spike in `docs/spikes/` |
-| **P0. Bring-up** | IDF 5.3.1 + ESPIDFORTH on the Cardputer-Adv (`magnet_base`), SD-first bus order, both panels, backlights, keyboard, touch with `touch-cal`, `ok>` on USB, the splash and boot log (§4.7) | Splash and test pattern on both panels; `key-ev` and `touch-ev` echo; SD is listed |
+| **P0. Bring-up** (done 2026-12-18) | IDF 5.3.1 + ESPIDFORTH on the Cardputer-Adv (`magnet_base`), SD-first bus order, both panels, backlights, keyboard, touch with `touch-cal`, `ok>` on USB, the splash and boot log (§4.7) | Splash and test pattern on both panels; `key-ev` and `touch-ev` echo; SD is listed |
 | **P1. goggl1 port** | net, clock, geo, wx, bundle, OTA and the BLE console on the S3; the drawing vocabulary | goggl1's Glance layout ported to the external panel with live data |
-| **P2. Japan data** | Locator (GSI + tables), AMeDAS, r8 warnings, P2PQuake, EEW connection, alert state machine, fixtures | `alerts.` with a recorded r8 fixture that contains 発表, 継続 and 解除 |
+| **P2. Japan data** (on the device 2026-12-19; a real 警報 and a real EEW 警報 not yet seen) | Locator (GSI + tables), AMeDAS, r8 warnings, P2PQuake, EEW connection, alert state machine, fixtures | `alerts.` with a recorded r8 fixture that contains 発表, 継続 and 解除 |
 | **P3. Faces** | Platform, Sky and Clock faces; console pages; JP/EN | Host mock renders (as with goggl1's `hud_mock.py`, and `tools/splash_mock.py` for the splash); photos of the panels |
 | **P4. Panel care** | Mode state machine, orbit, ambient sky, night, daily refresh, counters | 72 h soak with a photo every hour; no retained image visible after the soak |
 | **P5. Sound** | Chime and alarm synthesis, tiers, quiet hours, EEW-to-sound latency | `chime-test`, `alarm-test`; a fixture alert at 03:00 is silent for T1 and sounds the alarm for T0; a recorded EEW fixture starts the alarm within 100 ms of arrival |
@@ -641,7 +655,8 @@ own partition table, so a launcher install is "app only, no OTA".
 | `bosai/warning/data/r8/map_time.json` | 200 | 48 |
 | `bosai/warning/data/r8/map.json` (national, 303 records) | 200 | 44 506 |
 | `bosai/warning/data/r8/{430000,270000,016000,471000}.json` | 200 | 1 076–1 473 |
-| `bosai/warning/data/r8/130000.json` | 200, **HTML** | — (anomaly, S1) |
+| `bosai/warning/data/r8/130000.json` | 200, **HTML** (2026-12-18); JSON, 27 432 (2026-12-19) | (S1) |
+| `bosai/warning/data/r8/430000.json` (2026-12-19) | 200; 304 with `If-None-Match` | 21 370 |
 | `bosai/warning/data/warning/130000.json` (legacy) | 200, **frozen 2026-05-28** | 14 069 |
 | `bosai/forecast/data/forecast/130000.json` | 200 | 6 047 |
 | `bosai/common/const/area.json` | 200 | 262 108 |
@@ -677,5 +692,8 @@ spikes S2 and S3.
 | 10 | Quiet hours | **23:00–07:00.** The T1 chime is silent then (takeover only; it chimes when quiet hours end if the warning is still active). The T0 alarm always sounds |
 | 11 | Earthquake trigger | **Prefecture-wide:** T0 at Shindo 5− or more anywhere in your prefecture. A large quake nearby is the event most likely to be followed by a tsunami warning, so it should wake you whatever was measured in your own town. The tsunami warning itself is a separate T0 trigger when JMA issues it for your coast |
 
-No questions are open. The chime motif (more 和 or not) will be chosen by ear once the device
+| 12 | Install route | **Under M5Launcher**, so other apps stay one menu away. Development installs over USB with `tools/deploy.sh`; esptool is never used on this unit (§11.1) |
+| 13 | JMA tables and updates | **Tables compiled into the app**, with an SD override. **Updates are verified by the app, installed by Launcher** from the SD card (§11.1). *Proposed 2026-12-19, for your review* |
+
+No questions are open except the review of decision 13. The chime motif (more 和 or not) will be chosen by ear once the device
 makes sound.

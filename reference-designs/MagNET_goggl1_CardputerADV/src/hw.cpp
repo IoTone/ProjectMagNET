@@ -3,6 +3,8 @@
  */
 #include <string.h>
 #include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "driver/spi_master.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
@@ -79,6 +81,7 @@ public:
 
     lgfx::bus_type_t busType() const override { return lgfx::bus_type_t::bus_spi; }
     bool init() override {
+        if (!_mx) _mx = xSemaphoreCreateRecursiveMutex();
         gpio_reset_pin((gpio_num_t)pin_dc);
         gpio_set_direction((gpio_num_t)pin_dc, GPIO_MODE_OUTPUT);
         gpio_set_level((gpio_num_t)pin_dc, 1);
@@ -93,9 +96,20 @@ public:
         if (_wr && !_depth) { spi_bus_remove_device(_wr); _wr = nullptr; add(&_wr, f); }
     }
     void setReadClock(uint32_t f) override { freq_read = f; }
-    /* LovyanGFX nests transactions; the IDF bus lock does not, so count. */
-    void beginTransaction() override { if (_depth++ == 0) { spi_device_acquire_bus(_wr, portMAX_DELAY); _cur = _wr; } }
-    void endTransaction() override { if (_depth && --_depth == 0) { spi_device_release_bus(_cur); _cur = nullptr; } }
+    /* LovyanGFX nests transactions; the IDF bus lock does not, so count. The
+     * count belongs to one task at a time: a recursive mutex is held from the
+     * outermost begin to its end. Without it two tasks drawing at once (the
+     * face and a console word, say) corrupt the count and the bus deadlocks,
+     * which is what froze the console on the bench on 2026-12-18 and -19. */
+    void beginTransaction() override {
+        xSemaphoreTakeRecursive(_mx, portMAX_DELAY);
+        if (_depth++ == 0) { spi_device_acquire_bus(_wr, portMAX_DELAY); _cur = _wr; }
+    }
+    void endTransaction() override {
+        if (!_depth || xSemaphoreGetMutexHolder(_mx) != xTaskGetCurrentTaskHandle()) return;   /* unmatched end */
+        if (--_depth == 0) { spi_device_release_bus(_cur); _cur = nullptr; }
+        xSemaphoreGiveRecursive(_mx);
+    }
     void wait() override {}
     bool busy() const override { return false; }
     void flush() override {}
@@ -181,6 +195,7 @@ public:
 private:
     spi_device_handle_t _wr = nullptr, _rd = nullptr, _cur = nullptr;
     uint32_t _depth = 0;
+    SemaphoreHandle_t _mx = nullptr;
     uint8_t *_buf = nullptr;
     uint32_t _bufLen = 0;
     WORD_ALIGNED_ATTR uint8_t _chunk[960];   /* a multiple of 2 and 3 bytes */
@@ -372,3 +387,15 @@ void hw_backlight(bool ext, int pct)
 }
 
 int hw_backlight_get(bool ext) { return ext ? s_bl_ext : s_bl_int; }
+
+/* ---- the drawing lock ------------------------------------------------------------ */
+
+static SemaphoreHandle_t s_gfx_mx;
+static StaticSemaphore_t s_gfx_mx_buf;
+static void gfx_mx_make(void) __attribute__((constructor));
+static void gfx_mx_make(void) { s_gfx_mx = xSemaphoreCreateRecursiveMutexStatic(&s_gfx_mx_buf); }
+
+void gfx_lock(void)   { xSemaphoreTakeRecursive(s_gfx_mx, portMAX_DELAY); }
+void gfx_unlock(void) { xSemaphoreGiveRecursive(s_gfx_mx); }
+GfxLock::GfxLock()  { gfx_lock(); }
+GfxLock::~GfxLock() { gfx_unlock(); }

@@ -190,14 +190,32 @@ static void draw_gear(LGFX_Sprite &spr, int ms, int ready_ms, int grid_ymax, int
 }
 
 /* ---- the external panel ------------------------------------------------------ */
-static void ext_column(int x, int y0, int y1, int grid_ymax, bool with_logo)
+/* Columns x0 .. x0+w-1, rows y0 .. y1, pushed as blocks. A logo column is
+ * drawn when it lies left of logo_limit (in logo coordinates). One pixel at a
+ * time is far too slow here: each writePixel is several SPI transactions, and
+ * the sweep's 26 000 of them took seconds and starved the rest of the
+ * timeline (bench, 2026-12-19). */
+static void ext_block(int x0, int w, int y0, int y1, int grid_ymax, int logo_limit)
 {
-    for (int y = y0; y <= y1; y++) {
-        if ((unsigned)x >= W || (unsigned)y >= H) continue;
-        uint32_t c = bg_at(x, y, grid_ymax);
-        int l = with_logo ? logo_level(x - LOGO_X, y - LOGO_Y) : 0;
-        if (l) c = INK[l];
-        g_ext.writePixel(x, y, c565(c));
+    static constexpr int BW = 16, BH = 112;
+    static lgfx::rgb565_t buf[BW * BH];
+    if (x0 < 0) { w += x0; x0 = 0; }
+    if (x0 + w > W) w = W - x0;
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H) y1 = H - 1;
+    int h = y1 - y0 + 1;
+    if (w <= 0 || h <= 0 || h > BH) return;
+    for (int bx = 0; bx < w; bx += BW) {
+        int bw = w - bx < BW ? w - bx : BW;
+        for (int yy = 0; yy < h; yy++)
+            for (int xx = 0; xx < bw; xx++) {
+                int x = x0 + bx + xx, y = y0 + yy;
+                uint32_t c = bg_at(x, y, grid_ymax);
+                int l = (x - LOGO_X) < logo_limit ? logo_level(x - LOGO_X, y - LOGO_Y) : 0;
+                if (l) c = INK[l];
+                buf[yy * bw + xx] = lgfx::rgb565_t(c565(c));
+            }
+        g_ext.pushImage(x0 + bx, y0, bw, h, buf);
     }
 }
 
@@ -320,17 +338,18 @@ static void splash_task(void *)
     int pen_x = -1;
     int ready_ms = -1;
     bool skipped = false;
-    draw_log(0, true);
+    { GfxLock lock; draw_log(0, true); }
 
     for (;;) {
         int ms = (int)((esp_timer_get_time() - t0) / 1000);
+        gfx_lock();
 
         /* skip: any key, G0 or a tap (BOOT-3) */
         touch_t tp;
         if (kbd_event() || g0_down() || touch_read(&tp)) skipped = true;
         if (s_ready && ready_ms < 0) ready_ms = ms < T_TITLE1 ? T_TITLE1 : ms;
         bool done = skipped || ms >= T_MAX || (ready_ms > 0 && ms >= T_MIN && ms >= ready_ms + 300);
-        if (done) break;
+        if (done) { gfx_unlock(); break; }
 
         g_ext.startWrite();
         /* ground */
@@ -350,9 +369,8 @@ static void splash_task(void *)
         if (ms >= T_SWEEP0 && reveal < LW) {
             int nr = ms >= T_SWEEP1 ? LW : (int)(LW * ease_io(phase(ms, T_SWEEP0, T_SWEEP1)));
             if (pen_x >= 0)                                 /* erase the old pen */
-                for (int x = pen_x - 3; x <= pen_x + 3; x++)
-                    ext_column(x, LOGO_Y - 10, LOGO_Y + LH + 7, grid_drawn, x - LOGO_X < nr);
-            for (int x = reveal; x < nr; x++) ext_column(LOGO_X + x, LOGO_Y, LOGO_Y + LH - 1, grid_drawn, true);
+                ext_block(pen_x - 3, 7, LOGO_Y - 10, LOGO_Y + LH + 7, grid_drawn, nr);
+            ext_block(LOGO_X + reveal, nr - reveal, LOGO_Y, LOGO_Y + LH - 1, grid_drawn, LW);
             reveal = nr;
             if (reveal < LW) {
                 pen_x = LOGO_X + reveal;
@@ -369,6 +387,7 @@ static void splash_task(void *)
         g_ext.endWrite();
 
         draw_log(ms, false);
+        gfx_unlock();
         int next = FRAME_MS - (int)((esp_timer_get_time() - t0) / 1000 - ms);
         vTaskDelay(pdMS_TO_TICKS(next > 5 ? next : 5));
     }
@@ -379,11 +398,11 @@ static void splash_task(void *)
     for (;;) {
         float t = clamp01((esp_timer_get_time() - e0) / 1000.0f / T_EXIT);
         int y = H - (int)(H * ease_io(t));
-        if (y < y_done) { g_ext.fillRect(0, y, W, y_done - y, c565(BG)); y_done = y; }
+        if (y < y_done) { GfxLock lock; g_ext.fillRect(0, y, W, y_done - y, c565(BG)); y_done = y; }
         if (t >= 1) break;
         vTaskDelay(pdMS_TO_TICKS(16));
     }
-    if (have_spr) spr.deleteSprite();
+    { GfxLock lock; if (have_spr) spr.deleteSprite(); }
     free(s_polar);
     s_polar = nullptr;
     ESP_LOGI(TAG, "done%s", skipped ? " (skipped)" : "");

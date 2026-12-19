@@ -12,6 +12,7 @@
 
 #ifdef __cplusplus
 #include <M5GFX.h>
+struct GfxLock { GfxLock(); ~GfxLock(); GfxLock(const GfxLock &) = delete; };
 extern M5GFX       g_int;   /* internal ST7789 240x135 */
 extern lgfx::LGFX_Device &g_ext;   /* external ILI9341 320x240 */
 #endif
@@ -35,6 +36,13 @@ typedef struct {
 #define EXT_PM_OK(pm)  (((pm) & 0x94) == 0x94)
 
 extern hw_status_t g_hw;
+
+/* One lock for everything that touches the panels or the touch controller.
+ * LovyanGFX display objects keep a transaction count per display, not per
+ * task, so two tasks drawing at once skip the bus lock and crash the SPI
+ * driver (seen on the bench 2026-12-19). Recursive: nest freely. */
+void      gfx_lock(void);
+void      gfx_unlock(void);
 
 void      hw_park_cs(void);
 esp_err_t hw_int_init(void);

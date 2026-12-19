@@ -12,7 +12,8 @@
  *   fill             ( x y w h c -- )
  *   text             ( c-addr u x y c -- )   Font0 x2, UTF-8 not yet
  *   test-pattern     ( -- )            colour bars on the selected panel
- *   bench            ( -- )            give the panels back to the bench screen
+ *   bench            ( -- )            the P0 test screens (colour bars, touch dots, key log)
+ *   face             ( -- )            back to the clock face
  *   key-ev           ( -- code|0 )     next raw TCA8418 event (bit 7 = press)
  *   g0?              ( -- flag )
  *   touch-ev         ( -- x y z flag )
@@ -41,6 +42,7 @@
 #include "splash.h"
 #include "version.h"
 #include "words.h"
+#include "face.h"
 
 static bool s_target_ext = true;
 static volatile bool s_user_draw;      /* a Forth word drew: the bench screen stands back */
@@ -72,80 +74,84 @@ static void pattern(LGFX_Device &d)
     d.endWrite();
 }
 
-static void bench_task(void *)
+static volatile bool s_bench;          /* the bench screen has the panels */
+static bool s_bench_fresh;
+
+static bool s_splash_replay;            /* the splash word is playing: the face returns when it ends */
+
+bool words_face_paused(void)
 {
-    char line[64];
-    uint8_t last_key = 0;
-    touch_t last_t = {};
-    int tick = 0;
-    pattern(g_ext);
-    g_int.fillScreen(TFT_BLACK);
-    for (;;) {
-        uint8_t k = kbd_event();
-        if (k) { xQueueSend(s_keys, &k, 0); last_key = k; }
-        touch_t t;
-        bool down = touch_read(&t);
-        /* Bench log on the console: every key event and the start of each touch. */
-        if (k) con_printf("[key %3u %-5s %s]\n", k & 0x7F, kbd_name(k & 0x7F), (k & 0x80) ? "down" : "up");
-        if (down && !last_t.down)
-            con_printf("[tap x %3d y %3d raw %4u %4u z %4u z1 %4u z2 %4u]\n", t.x, t.y, t.rx, t.ry, t.z, t.z1, t.z2);
-        else if (t.contact && !down && !last_t.contact)
-            con_printf("[miss raw %4u %4u z %4u z1 %4u z2 %4u]\n", t.rx, t.ry, t.z, t.z1, t.z2);
-        if (!s_user_draw) {
-            if (down) g_ext.fillCircle(t.x, t.y, 2, TFT_RED);
-            if (k || down != last_t.down || (down && (t.x != last_t.x || t.y != last_t.y)) || tick % 20 == 0) {
-                LGFX_Device &d = g_int;
-                d.startWrite();
-                d.setFont(&fonts::Font0);
-                d.setTextDatum(textdatum_t::top_left);
-                d.setTextColor(TFT_WHITE, TFT_BLACK);
-                d.drawString("tenki-dokei P0 bench", 4, 4);
-                d.setTextColor(0x9EFFU, TFT_BLACK);
-                snprintf(line, sizeof line, "key  %3u %s %-12s", last_key & 0x7F, (last_key & 0x80) ? "down" : "up  ", last_key ? kbd_name(last_key & 0x7F) : "");
-                d.drawString(line, 4, 22);
-                snprintf(line, sizeof line, "touch %s x%3d y%3d z%4u   ", down ? "on " : "off", t.x, t.y, t.z);
-                d.drawString(line, 4, 34);
-                snprintf(line, sizeof line, "raw  x%4u y%4u          ", t.rx, t.ry);
-                d.drawString(line, 4, 46);
-                snprintf(line, sizeof line, "G0   %s   ", g0_down() ? "down" : "up");
-                d.drawString(line, 4, 58);
-                snprintf(line, sizeof line, "SD   %s %lu MB   ext pm 0x%02x", g_hw.sd_ok ? "ok" : "--", (unsigned long)g_hw.sd_mb, g_hw.ext_pm);
-                d.drawString(line, 4, 76);
-                snprintf(line, sizeof line, "heap %u free, %u largest   ", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-                d.drawString(line, 4, 88);
-                d.setTextColor(0x7BEFU, TFT_BLACK);
-                d.drawString("ok> on USB: try  hw.  key-ev .  splash", 4, 120);
-                d.endWrite();
-            }
-        }
-        last_t = t;
-        tick++;
-        vTaskDelay(pdMS_TO_TICKS(25));
+    if (s_splash_replay && !splash_running()) { s_splash_replay = false; s_user_draw = false; }
+    return s_bench || s_user_draw;
+}
+void words_key_push(uint8_t k) { if (s_keys) xQueueSend(s_keys, &k, 0); }
+
+/* One pass of the bench screen; the face task calls it every 25 ms or so
+ * while the bench is up, with the key event it just read (or 0). */
+void bench_step(uint8_t k)
+{
+    static char line[64];
+    static uint8_t last_key;
+    static touch_t last_t;
+    static int tick;
+    if (!s_bench) return;
+    if (s_bench_fresh) { s_bench_fresh = false; pattern(g_ext); g_int.fillScreen(TFT_BLACK); tick = 0; }
+    if (k) last_key = k;
+    touch_t t;
+    bool down = touch_read(&t);
+    /* Bench log on the console: every key event and the start of each touch. */
+    if (k) con_printf("[key %3u %-5s %s]\n", k & 0x7F, kbd_name(k & 0x7F), (k & 0x80) ? "down" : "up");
+    if (down && !last_t.down)
+        con_printf("[tap x %3d y %3d raw %4u %4u z %4u z1 %4u z2 %4u]\n", t.x, t.y, t.rx, t.ry, t.z, t.z1, t.z2);
+    if (down) g_ext.fillCircle(t.x, t.y, 2, TFT_RED);
+    if (k || down != last_t.down || (down && (t.x != last_t.x || t.y != last_t.y)) || tick % 20 == 0) {
+        LGFX_Device &d = g_int;
+        d.startWrite();
+        d.setFont(&fonts::Font0);
+        d.setTextDatum(textdatum_t::top_left);
+        d.setTextColor(TFT_WHITE, TFT_BLACK);
+        d.drawString("tenki-dokei bench (type: face)", 4, 4);
+        d.setTextColor(0x9EFFU, TFT_BLACK);
+        snprintf(line, sizeof line, "key  %3u %s %-12s", last_key & 0x7F, (last_key & 0x80) ? "down" : "up  ", last_key ? kbd_name(last_key & 0x7F) : "");
+        d.drawString(line, 4, 22);
+        snprintf(line, sizeof line, "touch %s x%3d y%3d z%4u   ", down ? "on " : "off", t.x, t.y, t.z);
+        d.drawString(line, 4, 34);
+        snprintf(line, sizeof line, "raw  x%4u y%4u          ", t.rx, t.ry);
+        d.drawString(line, 4, 46);
+        snprintf(line, sizeof line, "G0   %s   ", g0_down() ? "down" : "up");
+        d.drawString(line, 4, 58);
+        snprintf(line, sizeof line, "SD   %s %lu MB   ext pm 0x%02x", g_hw.sd_ok ? "ok" : "--", (unsigned long)g_hw.sd_mb, g_hw.ext_pm);
+        d.drawString(line, 4, 76);
+        snprintf(line, sizeof line, "heap %u free, %u largest   ", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        d.drawString(line, 4, 88);
+        d.endWrite();
     }
+    last_t = t;
+    tick++;
 }
 
 /* ---- words --------------------------------------------------------------------- */
 
 static void w_ext(void) { s_target_ext = true; }
 static void w_int(void) { s_target_ext = false; }
-static void w_bl_store(void) { hw_backlight(s_target_ext, (int)forth_pop()); }
+static void w_bl_store(void) { GfxLock lock; hw_backlight(s_target_ext, (int)forth_pop()); }
 static void w_bl_fetch(void) { forth_push(hw_backlight_get(s_target_ext)); }
 static void w_rgb(void)
 {
     int b = (int)forth_pop(), g = (int)forth_pop(), r = (int)forth_pop();
     forth_push(lgfx::color565(r, g, b));
 }
-static void w_cls(void) { s_user_draw = true; tgt().fillScreen((uint16_t)forth_pop()); }
+static void w_cls(void) { GfxLock lock; s_user_draw = true; tgt().fillScreen((uint16_t)forth_pop()); }
 static void w_fill(void)
-{
+{ GfxLock lock;
     uint16_t c = (uint16_t)forth_pop();
     int h = (int)forth_pop(), w = (int)forth_pop(), y = (int)forth_pop(), x = (int)forth_pop();
     s_user_draw = true;
     tgt().fillRect(x, y, w, h, c);
 }
 static void w_text(void)
-{
+{ GfxLock lock;
     uint16_t c = (uint16_t)forth_pop();
     int y = (int)forth_pop(), x = (int)forth_pop();
     int u = (int)forth_pop();
@@ -164,8 +170,7 @@ static void w_text(void)
     d.drawString(buf, x, y);
     d.setTextSize(1);
 }
-static void w_pattern(void) { s_user_draw = true; pattern(tgt()); }
-static void w_bench(void) { s_user_draw = false; pattern(g_ext); g_int.fillScreen(TFT_BLACK); }
+static void w_pattern(void) { GfxLock lock; s_user_draw = true; pattern(tgt()); }
 static void w_key_ev(void)
 {
     uint8_t k = 0;
@@ -192,16 +197,23 @@ static void w_touch_cal(void)
     int ymax = (int)forth_pop(), ymin = (int)forth_pop(), xmax = (int)forth_pop(), xmin = (int)forth_pop();
     touch_set_cal(xmin, xmax, ymin, ymax);
 }
-static void w_ext_rot(void) { hw_ext_set_rotation((int)forth_pop()); }
+static void w_ext_rot(void) { GfxLock lock; hw_ext_set_rotation((int)forth_pop()); }
 static void w_ext_rd(void)
-{
+{ GfxLock lock;
     int idx = (int)forth_pop(), cmd = (int)forth_pop();
     g_ext.startWrite();
     uint32_t v = g_ext.getPanel()->readCommand((uint8_t)cmd, (uint8_t)idx, 4);
     g_ext.endWrite();
     forth_push((int32_t)v);
 }
-static void w_ext_mhz(void) { hw_ext_set_clock((uint32_t)forth_pop() * 1000000u); }
+/* px@ ( x y -- rgb565 ) read one pixel back from the selected panel: lets the
+ * bench check what is really on the glass. */
+static void w_px_fetch(void)
+{ GfxLock lock;
+    int y = (int)forth_pop(), x = (int)forth_pop();
+    forth_push(tgt().readPixel(x, y));
+}
+static void w_ext_mhz(void) { GfxLock lock; hw_ext_set_clock((uint32_t)forth_pop() * 1000000u); }
 static void w_sd_ls(void)
 {
     DIR *d = opendir("/sd");
@@ -226,12 +238,17 @@ static void w_heap(void)
                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), forth_heap_used(), forth_heap_free());
 }
 static void w_splash(void)
-{
+{ GfxLock lock;
     if (splash_running()) return;
     s_user_draw = true;
+    s_splash_replay = true;
     splash_start();
     splash_ready();
 }
+
+/* bench ( -- ) the P0 test screens; face ( -- ) back to the clock */
+static void w_bench(void) { s_bench_fresh = true; s_bench = true; }
+static void w_face(void)  { s_bench = false; s_user_draw = false; face_invalidate(); }
 
 void words_register(void)
 {
@@ -245,7 +262,6 @@ void words_register(void)
     forth_register_word("fill", w_fill);
     forth_register_word("text", w_text);
     forth_register_word("test-pattern", w_pattern);
-    forth_register_word("bench", w_bench);
     forth_register_word("key-ev", w_key_ev);
     forth_register_word("g0?", w_g0);
     forth_register_word("touch-ev", w_touch_ev);
@@ -254,13 +270,12 @@ void words_register(void)
     forth_register_word("ext-rot!", w_ext_rot);
     forth_register_word("ext-mhz!", w_ext_mhz);
     forth_register_word("ext-rd", w_ext_rd);
+    forth_register_word("px@", w_px_fetch);
     forth_register_word("sd-ls", w_sd_ls);
     forth_register_word("hw.", w_hw);
     forth_register_word("heap.", w_heap);
     forth_register_word("splash", w_splash);
+    forth_register_word("bench", w_bench);
+    forth_register_word("face", w_face);
 }
 
-void bench_start(void)
-{
-    xTaskCreatePinnedToCore(bench_task, "bench", 4096, nullptr, 3, nullptr, 1);
-}

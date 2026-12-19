@@ -1,0 +1,203 @@
+{
+ "_source": "JMA bosai warning page script (www.jma.go.jp/bosai/warning/), extracted 2026-12-19. Levels: 20 advisory (警戒レベル2), 30 warning (3), 40 危険警報 (4, new in r8), 50 特別警報 (5). Flood codes (20-53 in the flood product) are a separate table and do not appear in warning files.",
+ "codes": {
+  "02": {
+   "elem": "wind_snow",
+   "level": 30,
+   "ja": "暴風雪警報",
+   "en": "snowstorm warning"
+  },
+  "03": {
+   "elem": "rain",
+   "level": 30,
+   "ja": "大雨警報",
+   "en": "heavy rain warning"
+  },
+  "05": {
+   "elem": "wind",
+   "level": 30,
+   "ja": "暴風警報",
+   "en": "storm warning"
+  },
+  "06": {
+   "elem": "snow",
+   "level": 30,
+   "ja": "大雪警報",
+   "en": "heavy snow warning"
+  },
+  "07": {
+   "elem": "wave",
+   "level": 30,
+   "ja": "波浪警報",
+   "en": "high waves warning"
+  },
+  "08": {
+   "elem": "tide",
+   "level": 30,
+   "ja": "高潮警報",
+   "en": "storm surge warning"
+  },
+  "09": {
+   "elem": "landslide",
+   "level": 30,
+   "ja": "土砂災害警報",
+   "en": "landslide warning"
+  },
+  "10": {
+   "elem": "rain",
+   "level": 20,
+   "ja": "大雨注意報",
+   "en": "heavy rain advisory"
+  },
+  "12": {
+   "elem": "snow",
+   "level": 20,
+   "ja": "大雪注意報",
+   "en": "heavy snow advisory"
+  },
+  "13": {
+   "elem": "wind_snow",
+   "level": 20,
+   "ja": "風雪注意報",
+   "en": "gale and snow advisory"
+  },
+  "14": {
+   "elem": "thunder",
+   "level": 20,
+   "ja": "雷注意報",
+   "en": "thunder advisory"
+  },
+  "15": {
+   "elem": "wind",
+   "level": 20,
+   "ja": "強風注意報",
+   "en": "gale advisory"
+  },
+  "16": {
+   "elem": "wave",
+   "level": 20,
+   "ja": "波浪注意報",
+   "en": "high waves advisory"
+  },
+  "17": {
+   "elem": "snow_melting",
+   "level": 20,
+   "ja": "融雪注意報",
+   "en": "snow melt advisory"
+  },
+  "19": {
+   "elem": "tide",
+   "level": 20,
+   "ja": "高潮注意報",
+   "en": "storm surge advisory"
+  },
+  "20": {
+   "elem": "fog",
+   "level": 20,
+   "ja": "濃霧注意報",
+   "en": "dense fog advisory"
+  },
+  "21": {
+   "elem": "dry",
+   "level": 20,
+   "ja": "乾燥注意報",
+   "en": "dry air advisory"
+  },
+  "22": {
+   "elem": "avalanche",
+   "level": 20,
+   "ja": "なだれ注意報",
+   "en": "avalanche advisory"
+  },
+  "23": {
+   "elem": "cold",
+   "level": 20,
+   "ja": "低温注意報",
+   "en": "low temperature advisory"
+  },
+  "24": {
+   "elem": "frost",
+   "level": 20,
+   "ja": "霜注意報",
+   "en": "frost advisory"
+  },
+  "25": {
+   "elem": "ice_accretion",
+   "level": 20,
+   "ja": "着氷注意報",
+   "en": "ice accretion advisory"
+  },
+  "26": {
+   "elem": "snow_accretion",
+   "level": 20,
+   "ja": "着雪注意報",
+   "en": "snow accretion advisory"
+  },
+  "29": {
+   "elem": "landslide",
+   "level": 20,
+   "ja": "土砂災害注意報",
+   "en": "landslide advisory"
+  },
+  "32": {
+   "elem": "wind_snow",
+   "level": 50,
+   "ja": "暴風雪特別警報",
+   "en": "snowstorm emergency warning"
+  },
+  "33": {
+   "elem": "rain",
+   "level": 50,
+   "ja": "大雨特別警報",
+   "en": "heavy rain emergency warning"
+  },
+  "35": {
+   "elem": "wind",
+   "level": 50,
+   "ja": "暴風特別警報",
+   "en": "storm emergency warning"
+  },
+  "36": {
+   "elem": "snow",
+   "level": 50,
+   "ja": "大雪特別警報",
+   "en": "heavy snow emergency warning"
+  },
+  "37": {
+   "elem": "wave",
+   "level": 50,
+   "ja": "波浪特別警報",
+   "en": "high waves emergency warning"
+  },
+  "38": {
+   "elem": "tide",
+   "level": 50,
+   "ja": "高潮特別警報",
+   "en": "storm surge emergency warning"
+  },
+  "39": {
+   "elem": "landslide",
+   "level": 50,
+   "ja": "土砂災害特別警報",
+   "en": "landslide emergency warning"
+  },
+  "43": {
+   "elem": "rain",
+   "level": 40,
+   "ja": "大雨危険警報",
+   "en": "heavy rain urgent warning"
+  },
+  "48": {
+   "elem": "tide",
+   "level": 40,
+   "ja": "高潮危険警報",
+   "en": "storm surge urgent warning"
+  },
+  "49": {
+   "elem": "landslide",
+   "level": 40,
+   "ja": "土砂災害危険警報",
+   "en": "landslide urgent warning"
+  }
+ }
+}

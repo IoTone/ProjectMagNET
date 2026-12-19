@@ -57,6 +57,7 @@ bool touch_read(touch_t *t)
 {
     memset(t, 0, sizeof *t);
     if (!s_dev) return false;
+    GfxLock lock;                      /* never in the middle of another task's panel transaction */
     if (spi_device_acquire_bus(s_dev, portMAX_DELAY) != ESP_OK) return false;
     uint16_t z1 = median5(0xB1), z2 = median5(0xC1);
     int z = (int)z1 + 4095 - (int)z2;
