@@ -3,7 +3,7 @@
  *
  *   on joining      SNTP, then the location (unless set by hand)
  *   every minute    the JMA warning file of our office (304 unless it changed)
- *   every minute    the newest earthquake report (P2PQuake)
+ *   every minute    the newest earthquake report and tsunami forecast (P2PQuake)
  *   every 5 min     AMeDAS latest_time; the point file only when it moved on
  *   every 15 min    Open-Meteo forecast (2 min retries, three times)
  */
@@ -51,7 +51,7 @@ static void sched_task(void *arg)
         if (geo_pending || !g.valid) continue;
         /* alerts first: they matter most (FSD §7) */
         if (t >= next_alert) next_alert = t + (alerts_locate() && alerts_fetch() ? ALERT_PERIOD_S : ALERT_RETRY_S);
-        if (t >= next_quake) { quake_poll(); next_quake = t + QUAKE_PERIOD_S; }
+        if (t >= next_quake) { quake_poll(); tsunami_poll(); next_quake = t + QUAKE_PERIOD_S; }
         if (t >= next_obs) next_obs = t + (obs_fetch() ? OBS_PERIOD_S : OBS_RETRY_S);
         if (t >= next_wx) {
             if (wx_fetch()) { wx_fail = 0; next_wx = t + WX_PERIOD_S; }

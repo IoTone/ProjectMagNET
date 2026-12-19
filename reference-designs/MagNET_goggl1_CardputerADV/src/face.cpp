@@ -250,6 +250,7 @@ static void sky_face(LGFX_Device &d, const struct tm &tm, bool have_time, const 
     if (!w.valid) { put(d, &fonts::efontJA_16, C_DIM, "予報を取得中…", 14, 140); return; }
     /* the ribbon: hour, sky, temperature, and a bar for the chance of rain */
     const int x0 = 25, pitch = 25;
+    int pop_max = 0;
     for (int i = 0; i < WX_HOURS && i < 12; i++) {
         int cx = x0 + i * pitch;
         d.setFont(&fonts::efontJA_16);
@@ -261,12 +262,16 @@ static void sky_face(LGFX_Device &d, const struct tm &tm, bool have_time, const 
         d.setTextColor(C_INK);
         snprintf(b, sizeof b, "%d°", (w.h[i].temp10 + (w.h[i].temp10 >= 0 ? 5 : -5)) / 10);
         d.drawString(b, cx + 2, 174);
-        int bar = w.h[i].pop * 40 / 100;
-        d.fillRect(cx - 8, 228 - 40, 16, 40, C_RULE);
-        if (bar) d.fillRect(cx - 8, 228 - bar, 16, bar, C_FC);
+        int bar = w.h[i].pop * 32 / 100;
+        d.fillRect(cx - 8, 216 - 32, 16, 32, C_RULE);
+        if (bar) d.fillRect(cx - 8, 216 - bar, 16, bar, C_FC);
+        if (w.h[i].pop > pop_max) pop_max = w.h[i].pop;
     }
+    /* say what the bars are */
+    snprintf(b, sizeof b, "降水確率  最大%d%%", pop_max);
+    put(d, &fonts::efontJA_16, C_FC, b, 14, 239);
     /* the "now" line crosses the first column through the hour */
-    if (have_time) d.fillRect(x0 - pitch / 2 + tm.tm_min * pitch / 60, 100, 1, 130, C_OBS);
+    if (have_time) d.fillRect(x0 - pitch / 2 + tm.tm_min * pitch / 60, 100, 1, 118, C_OBS);
 }
 
 /* ---- external: Clock (brief §4.3) --------------------------------------------------------- */

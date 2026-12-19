@@ -28,6 +28,8 @@ typedef struct {
 
 bool quake_poll(void);                   /* scheduler task; true when the feed answered */
 void quake_get(quake_t *out);
+bool tsunami_poll(void);                 /* scheduler task */
+void tsunami_get(tsunami_t *out);
 
 void eew_start(void);                    /* its own task: connects when the network is up */
 bool eew_connected(void);

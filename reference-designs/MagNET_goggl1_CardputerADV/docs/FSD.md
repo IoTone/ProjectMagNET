@@ -699,5 +699,10 @@ spikes S2 and S3.
 | 13 | JMA tables and updates | **Tables compiled into the app**, with an SD override. **Updates are verified by the app, installed by Launcher** from the SD card (§11.1). *Proposed 2026-12-19, for your review* |
 | 14 | BLE console | **Deferred** (2026-12-19): not needed for now. Bluetooth stays out of the build, which leaves its RAM to the weather effects and the two TLS connections |
 
+Open checks: the table of tsunami forecast areas that do not start with a prefecture's name
+(`TSU_AREA` in `src/quake_parse.c`) was written from memory of JMA's list and must be compared
+with the published table before release. The second line of the tsunami takeover is condensed
+from JMA's wording, for your review.
+
 No questions are open except the review of decision 13. The chime motif (more 和 or not) will be chosen by ear once the device
 makes sound.

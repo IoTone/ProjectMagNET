@@ -44,6 +44,37 @@ void quake_begin(quake_parser_t *p, const char *pref);
 void quake_feed(quake_parser_t *p, const char *data, int len);
 bool quake_end(quake_parser_t *p, quake_t *out);     /* false when the body was not a report */
 
+/* ---- tsunami: a P2PQuake /v2/jma/tsunami report (the newest one of the array) ---- */
+
+enum { TSU_NONE = 0, TSU_WATCH, TSU_WARNING, TSU_MAJOR };     /* 津波注意報, 津波警報, 大津波警報 */
+
+typedef struct {
+    char time[20];             /* issue time, JST; "" when the feed has no report */
+    bool cancelled;
+    int  n_areas;
+    int  grade;                /* the highest grade among the areas of the watched prefecture */
+    char area[40];             /* that area's name */
+    char height[16];           /* its expected height as written: "１ｍ", "巨大" */
+    bool valid;
+} tsunami_t;
+
+typedef struct {
+    char pref[16];
+    bool started, is_array, done, in_str, esc, have_key, after_str;
+    int  depth, tlen, llen;
+    char tok[48], key[16], lit[8];
+    char cur_grade[16], cur_h[16];
+    tsunami_t out;
+} tsunami_parser_t;
+
+void tsunami_begin(tsunami_parser_t *p, const char *pref);
+void tsunami_feed(tsunami_parser_t *p, const char *data, int len);
+bool tsunami_end(tsunami_parser_t *p, tsunami_t *out);
+
+/* Does a tsunami forecast area touch this prefecture? Most area names begin
+ * with the prefecture's name; the rest (bays, islands) are in a table. */
+bool tsunami_area_in_pref(const char *area, const char *pref);
+
 const char *shindo_ja(int scale);                    /* "5弱", "4", ... "" when unknown */
 
 #ifdef __cplusplus

@@ -56,6 +56,50 @@ int main(int argc, char **argv)
     printf("html body\n");
     check(!run(html, (long)strlen(html), 9, "福岡県", &q), "rejected");
 
+    /* tsunami */
+    static const struct { const char *file, *pref; int grade; const char *area; bool cancelled; int n; } T[] = {
+        { "p2pquake_tsunami_watch_20260608.json", "千葉県", TSU_WATCH, "千葉県九十九里・外房", false, 18 },
+        { "p2pquake_tsunami_watch_20260608.json", "福岡県", TSU_NONE, "", false, 18 },
+        { "p2pquake_tsunami_ariake_20260728.json", "福岡県", TSU_WATCH, "有明・八代海", false, 1 },
+        { "p2pquake_tsunami_ariake_20260728.json", "大分県", TSU_NONE, "", false, 1 },
+        { "p2pquake_tsunami_cancel_20260728.json", "福岡県", TSU_NONE, "", true, 0 },
+    };
+    for (unsigned k = 0; k < sizeof T / sizeof T[0]; k++) {
+        snprintf(path, sizeof path, "%s/%s", argc > 1 ? argv[1] : "fixtures/jma", T[k].file);
+        f = fopen(path, "rb");
+        if (!f) { perror(path); return 2; }
+        len = (long)fread(body, 1, sizeof body - 1, f);
+        fclose(f);
+        printf("%s for %s\n", T[k].file, T[k].pref);
+        for (int c = 0; c < 4; c++) {
+            static tsunami_parser_t tp;
+            tsunami_t ts;
+            tsunami_begin(&tp, T[k].pref);
+            for (long o = 0; o < len; o += CHUNKS[c]) tsunami_feed(&tp, body + o, (int)(len - o < CHUNKS[c] ? len - o : CHUNKS[c]));
+            check(tsunami_end(&tp, &ts), "parsed");
+            check(ts.grade == T[k].grade && !strcmp(ts.area, T[k].area), "grade and area for the prefecture");
+            check(ts.cancelled == T[k].cancelled && ts.n_areas == T[k].n && ts.time[0], "cancelled flag, area count, issue time");
+            if (T[k].grade) check(!strcmp(ts.height, "１ｍ"), "expected height");
+        }
+    }
+    {
+        const char *major = "[{\"areas\":[{\"firstHeight\":{\"condition\":\"ただちに津波来襲と予測\"},\"grade\":\"Warning\",\"immediate\":true,"
+                            "\"maxHeight\":{\"description\":\"３ｍ\",\"value\":3},\"name\":\"福岡県瀬戸内海沿岸\"},{\"firstHeight\":{},\"grade\":\"MajorWarning\","
+                            "\"immediate\":true,\"maxHeight\":{\"description\":\"巨大\"},\"name\":\"福岡県日本海沿岸\"}],\"cancelled\":false,\"code\":552,"
+                            "\"issue\":{\"source\":\"気象庁\",\"time\":\"2026/01/01 16:22:00\",\"type\":\"Focus\"},\"time\":\"2026/01/01 16:22:10.1\"},{\"areas\":[{\"grade\":\"Watch\",\"name\":\"福岡県X\"}]}]";
+        static tsunami_parser_t tp;
+        tsunami_t ts;
+        printf("major warning\n");
+        for (int c = 0; c < 4; c++) {
+            tsunami_begin(&tp, "福岡県");
+            long L = (long)strlen(major);
+            for (long o = 0; o < L; o += CHUNKS[c]) tsunami_feed(&tp, major + o, (int)(L - o < CHUNKS[c] ? L - o : CHUNKS[c]));
+            check(tsunami_end(&tp, &ts) && ts.grade == TSU_MAJOR && !strcmp(ts.area, "福岡県日本海沿岸") && !strcmp(ts.height, "巨大"), "highest grade wins");
+            check(ts.n_areas == 2 && !strcmp(ts.time, "2026/01/01 16:22:00"), "only the first report is read");
+        }
+        check(tsunami_area_in_pref("東京湾内湾", "東京都") && !tsunami_area_in_pref("東京湾内湾", "静岡県") && tsunami_area_in_pref("北海道太平洋沿岸東部", "北海道"), "area table");
+    }
+
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

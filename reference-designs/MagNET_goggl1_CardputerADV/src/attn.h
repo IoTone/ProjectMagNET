@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 enum { ATTN_T1 = 1, ATTN_T0 = 2 };                       /* warning (amber, chime), emergency (red, alarm) */
-enum { ATTN_WEATHER = 1, ATTN_QUAKE, ATTN_EEW };
+enum { ATTN_WEATHER = 1, ATTN_QUAKE, ATTN_EEW, ATTN_TSUNAMI };
 
 typedef struct {
     uint8_t  tier, kind;

@@ -1,0 +1,1 @@
+[{"areas":[],"cancelled":true,"code":552,"created_at":"2026/07/28 18:10:17.160","id":"6a6871f964680b00075db8a7","issue":{"source":"気象庁","time":"2026/07/28 18:10:10","type":"Focus"},"time":"2026/07/28 18:10:11.31","timestamp":{"convert":"2026/07/28 18:10:11.299","register":"2026/07/28 18:10:11.31"},"user_agent":"jmaxml-seis-parser-go, relay, register-api","ver":"20231023"}]

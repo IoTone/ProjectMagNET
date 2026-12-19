@@ -111,3 +111,107 @@ const char *shindo_ja(int s)
     default: return "";
     }
 }
+
+/* ---- tsunami ------------------------------------------------------------------------- */
+
+/* Forecast areas whose names do not begin with a prefecture's name.
+ * Written from JMA's list of tsunami forecast areas; to be checked against
+ * the published table before release (FSD §13). */
+static const struct { const char *area; const char *prefs; } TSU_AREA[] = {
+    { "オホーツク海沿岸", "北海道" },
+    { "陸奥湾", "青森県" },
+    { "東京湾内湾", "千葉県 東京都 神奈川県" },
+    { "伊豆諸島", "東京都" },
+    { "小笠原諸島", "東京都" },
+    { "相模湾・三浦半島", "神奈川県" },
+    { "佐渡", "新潟県" },
+    { "伊勢・三河湾", "愛知県 三重県" },
+    { "淡路島南部", "兵庫県" },
+    { "隠岐", "島根県" },
+    { "壱岐・対馬", "長崎県" },
+    { "有明・八代海", "福岡県 佐賀県 長崎県 熊本県 鹿児島県" },
+    { "種子島・屋久島地方", "鹿児島県" },
+    { "奄美群島・トカラ列島", "鹿児島県" },
+    { "沖縄本島地方", "沖縄県" },
+    { "大東島地方", "沖縄県" },
+    { "宮古島・八重山地方", "沖縄県" },
+};
+
+bool tsunami_area_in_pref(const char *area, const char *pref)
+{
+    if (!pref[0]) return false;
+    if (strncmp(area, pref, strlen(pref)) == 0) return true;
+    for (unsigned i = 0; i < sizeof TSU_AREA / sizeof TSU_AREA[0]; i++)
+        if (!strcmp(area, TSU_AREA[i].area)) return strstr(TSU_AREA[i].prefs, pref) != NULL;
+    return false;
+}
+
+void tsunami_begin(tsunami_parser_t *p, const char *pref)
+{
+    memset(p, 0, sizeof *p);
+    strncpy(p->pref, pref, sizeof p->pref - 1);
+}
+
+static void tsu_value(tsunami_parser_t *p, const char *v)
+{
+    tsunami_t *o = &p->out;
+    if (!strcmp(p->key, "cancelled")) o->cancelled = !strcmp(v, "true");
+    else if (!strcmp(p->key, "grade")) { strncpy(p->cur_grade, v, sizeof p->cur_grade - 1); p->cur_h[0] = 0; }
+    else if (!strcmp(p->key, "description")) strncpy(p->cur_h, v, sizeof p->cur_h - 1);
+    else if (!strcmp(p->key, "time")) { if (!o->time[0]) { strncpy(o->time, v, sizeof o->time - 1); } }
+    else if (!strcmp(p->key, "name")) {                       /* the last field of an area */
+        o->n_areas++;
+        int g = !strcmp(p->cur_grade, "MajorWarning") ? TSU_MAJOR : !strcmp(p->cur_grade, "Warning") ? TSU_WARNING
+              : !strcmp(p->cur_grade, "Watch") ? TSU_WATCH : TSU_NONE;
+        if (g > o->grade && tsunami_area_in_pref(v, p->pref)) {
+            o->grade = g;
+            memset(o->area, 0, sizeof o->area);
+            memset(o->height, 0, sizeof o->height);
+            strncpy(o->area, v, sizeof o->area - 1);
+            strncpy(o->height, p->cur_h, sizeof o->height - 1);
+        }
+        p->cur_grade[0] = 0;
+    }
+}
+
+void tsunami_feed(tsunami_parser_t *p, const char *data, int len)
+{
+    for (int i = 0; i < len; i++) {
+        char c = data[i];
+        if (!p->started) {
+            if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue;
+            p->started = true;
+            p->is_array = c == '[';
+        }
+        if (p->done) return;
+        if (p->in_str) {
+            if (p->esc) p->esc = false;
+            else if (c == '\\') p->esc = true;
+            else if (c == '"') { p->in_str = false; p->tok[p->tlen] = 0; p->after_str = true; continue; }
+            if (p->tlen < (int)sizeof p->tok - 1) p->tok[p->tlen++] = c;
+            continue;
+        }
+        if (p->after_str) {                                   /* a string just ended: a key, or the value of one */
+            if (c == ' ') continue;
+            p->after_str = false;
+            if (c == ':') { memset(p->key, 0, sizeof p->key); strncpy(p->key, p->tok, sizeof p->key - 1); p->have_key = true; p->llen = 0; continue; }
+            if (p->have_key) { tsu_value(p, p->tok); p->have_key = false; }
+        }
+        if (c == '"') { p->in_str = true; p->tlen = 0; continue; }
+        if (c == '{' || c == '[') { p->depth++; p->have_key = false; continue; }
+        if (c == ',' || c == '}' || c == ']') {
+            if (p->have_key && p->llen) { p->lit[p->llen] = 0; tsu_value(p, p->lit); }
+            p->have_key = false; p->llen = 0;
+            if (c != ',' && --p->depth == 1) p->done = true;  /* the first report has closed */
+            continue;
+        }
+        if (p->have_key && c != ' ' && p->llen < (int)sizeof p->lit - 1) p->lit[p->llen++] = c;   /* true, false, a number */
+    }
+}
+
+bool tsunami_end(tsunami_parser_t *p, tsunami_t *out)
+{
+    *out = p->out;
+    out->valid = p->started && p->is_array;
+    return out->valid;
+}

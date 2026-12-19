@@ -108,6 +108,62 @@ bool quake_poll(void)
     return true;
 }
 
+/* ---- tsunami: P2PQuake's relay of JMA's tsunami forecasts ------------------------------- */
+
+static tsunami_t s_tsu;
+static char s_t_key[24];
+
+void tsunami_get(tsunami_t *o) { taskENTER_CRITICAL(&s_mux); *o = s_tsu; taskEXIT_CRITICAL(&s_mux); }
+
+static void t_feed(const char *d, int n, void *ctx) { tsunami_feed((tsunami_parser_t *)ctx, d, n); }
+
+/* 大津波警報 and 津波警報 are T0, 津波注意報 is T1 (FSD §6.2). The second line
+ * is condensed from JMA's own "what to do" wording for each grade; the
+ * device adds no advice of its own. */
+static void tsunami_consider(const tsunami_t *t, bool sim)
+{
+    if (t->cancelled || t->grade == TSU_NONE) {
+        if (!sim) attn_clear_kind(ATTN_TSUNAMI);              /* lifted: the takeover goes, without a sound */
+        return;
+    }
+    char key[24];
+    snprintf(key, sizeof key, "%.19s/%d", t->time, t->grade);
+    if (!sim) {
+        if (!strcmp(key, s_t_key)) return;
+        uint32_t at = jst_to_unix(t->time);
+        if (clock_synced() && at && clock_unix() > at + 48 * 3600) return;     /* a stale report that was never cancelled */
+        strcpy(s_t_key, key);
+        kv_set_str("t_key", key);
+    }
+    attn_t a = { 0 };
+    a.tier = t->grade >= TSU_WARNING ? ATTN_T0 : ATTN_T1;
+    a.kind = ATTN_TSUNAMI;
+    strcpy(a.title, t->grade == TSU_MAJOR ? "大津波警報" : t->grade == TSU_WARNING ? "津波警報" : "津波注意報");
+    if (t->height[0]) snprintf(a.line1, sizeof a.line1, "%s  予想 %s", t->area, t->height);
+    else snprintf(a.line1, sizeof a.line1, "%s", t->area);
+    strcpy(a.line2, t->grade >= TSU_WARNING ? "ただちに高台など安全な場所へ避難" : "海から上がり海岸から離れる");
+    strcpy(a.source, sim ? "** 表示テスト **" : "出典: 気象庁 (P2P地震情報)");
+    attn_raise(&a);
+}
+
+bool tsunami_poll(void)
+{
+    const char *pref = pref_name();
+    if (!pref[0]) return false;
+    static tsunami_parser_t p;                  /* scheduler task only */
+    tsunami_begin(&p, pref);
+    int st = net_http_stream("https://api.p2pquake.net/v2/jma/tsunami?limit=1&order=-1", NULL, t_feed, &p);
+    tsunami_t t;
+    if (st != 200 || !tsunami_end(&p, &t)) { ESP_LOGE(TAG, "tsunami: HTTP %d", st); return false; }
+    taskENTER_CRITICAL(&s_mux);
+    bool is_new = strcmp(t.time, s_tsu.time) != 0;
+    s_tsu = t;
+    taskEXIT_CRITICAL(&s_mux);
+    if (is_new) ESP_LOGI(TAG, "tsunami report %s: %d area(s)%s, %s grade %d", t.time, t.n_areas, t.cancelled ? ", cancelled" : "", pref, t.grade);
+    tsunami_consider(&t, false);
+    return true;
+}
+
 /* ---- EEW: Wolfx over a TLS WebSocket -------------------------------------------------- */
 
 static eew_t s_eew;
@@ -331,6 +387,7 @@ static void eew_task(void *arg)
 void eew_start(void)
 {
     kv_get_str("q_key", s_q_key, sizeof s_q_key);
+    kv_get_str("t_key", s_t_key, sizeof s_t_key);
     xTaskCreatePinnedToCore(eew_task, "eew", 6144, NULL, tskIDLE_PRIORITY + 4, NULL, 0);
 }
 
@@ -344,6 +401,11 @@ static void w_quake_dot(void)
     if (q.valid) con_printf("quake %s %s M%d.%d max %s, here %s%s\n", q.time, q.name, q.mag10 / 10, abs(q.mag10 % 10), shindo_ja(q.max_scale),
                             q.pref_scale ? shindo_ja(q.pref_scale) : "-", q.tsunami ? ", tsunami information" : "");
     else con_printf("quake none read yet\n");
+    tsunami_t t; tsunami_get(&t);
+    if (!t.valid) con_printf("tsunami none read yet\n");
+    else if (!t.time[0]) con_printf("tsunami no report in the feed\n");
+    else con_printf("tsunami last report %s, %d area(s)%s; here: %s %s\n", t.time, t.n_areas, t.cancelled ? ", cancelled" : "",
+                    t.grade == TSU_MAJOR ? "大津波警報" : t.grade == TSU_WARNING ? "津波警報" : t.grade == TSU_WATCH ? "津波注意報" : "nothing", t.area);
     con_printf("EEW   link %s\n", eew_connected() ? "up" : "DOWN");
     if (e.valid) con_printf("EEW   last %s #%d %s %s M%d.%d max %s%s, %lu s ago\n", e.event, e.serial, e.warn ? "警報" : "予報", e.hypo,
                             e.mag10 / 10, abs(e.mag10 % 10), e.max_int, e.ours ? " (ours)" : "",
@@ -358,6 +420,19 @@ static void w_quake_sim(void)
     strcpy(q.name, "表示テスト");
     q.mag10 = 61; q.max_scale = q.pref_scale = (int8_t)forth_pop(); q.valid = true;
     quake_consider(&q, true);
+}
+
+/* tsunami-sim ( grade -- ) 1 津波注意報, 2 津波警報, 3 大津波警報, for this prefecture */
+static void w_tsunami_sim(void)
+{
+    tsunami_t t = { 0 };
+    int g = (int)forth_pop();
+    t.grade = g < 1 ? 1 : g > 3 ? 3 : g;
+    strcpy(t.time, "2026/01/01 12:34:00");
+    snprintf(t.area, sizeof t.area, "%s沿岸", pref_name());
+    strcpy(t.height, g >= 3 ? "巨大" : g == 2 ? "３ｍ" : "１ｍ");
+    t.valid = true;
+    tsunami_consider(&t, true);
 }
 
 /* eew-sim ( -- ) a made-up EEW warning for this prefecture, through the real message handler */
@@ -381,4 +456,5 @@ void quake_register_words(void)
     forth_register_word("quake.", w_quake_dot);
     forth_register_word("quake-sim", w_quake_sim);
     forth_register_word("eew-sim", w_eew_sim);
+    forth_register_word("tsunami-sim", w_tsunami_sim);
 }
