@@ -38,6 +38,8 @@ time, its own energy) and tells the hive which ones it has (§5).
 | 2026-10-19 | **M4 BLE up on the first flash.** The radio is inside the Artemis module (internal BLEIF); Zephyr only drives the EVB's BLEIF pads with `CONFIG_SPI_AMBIQ_BLEIF_TIMING_TRACE`, so **no header pins are used** and A1/A5/A14/A15 stay free. Controller: HCI 5.0, manufacturer `0x09ac`, identity `66:77:88:23:BB:EF` (public, from the controller). Node ID `029d7d8f` (FNV-1a of the Apollo3 chip ID); name `MagNET-7d8f`. Bonds in NVS on the `storage` partition (2 x 8 KB). Build: 170 KB flash, 58 KB RAM. |
 | 2026-10-19 | **M4 checked from the PC** (`scripts/ble_probe.py`, bleak over the PC's adapter): advert decodes as role 15, sensors lux/color/time/battery/orientation (bitmap `0x5e`), battery 96%, live lux/CCT/yaw/stability from the scan response. GATT HCP: `PING WHOAMI STATUS CAPS SENSE` all answer; an unknown verb returns `-ERR E_UNKNOWN`; the node logged ATT MTU tx 527 / rx 247 and the console mirrors every `hcp<`/`hcp>` line. Removed Hanasu's on-connect Security Request: Windows turned it into a pairing prompt that cancelled the first write (`WinError -2147023673`). One SVL upload failed (`frame 7/84 rejected 4 times`, cause unknown); the immediate retry was clean. Phone/`magnet_app` check pending (the Galaxy did not show in `adb devices`). |
 | 2026-10-19 | **M4 checked on the phone** (Galaxy S20 FE, SM-G780G, `magnet_app` debug build from `dev`): the Devices list shows `MagNET-7d8f` with the MagNET node badge; the node screen reads `READY`, role `multisensor`, id `029d7d8f`, fw `0.4.0-m4`, channel `none`. Two firmware fixes were needed: (1) the app's refresh also sends `CHANNEL SHOW` and `ADMIN LIST`, and an `-ERR` there left every field at `?`, so both now answer (no channel, empty allow-list); (2) **notification chunking bug**: a line exactly `MTU-3` long had its `
+| 2026-10-20 | **SENSE crashed the node** once the IMU had data: `USAGE FAULT`, PC `0x00000032`, mid-reply. The HCP thread's 2 KB stack overflowed (three line buffers ≈ 900 B plus float formatting); my earlier PC test ran before the IMU's first reading, so it missed this. The fault halted the board, which then vanished from the phone. Fixes: HCP stack 4 KB; a fatal-error handler that prints `FATAL <reason>` and reboots instead of halting. Verified: 10 back-to-back SENSE with full IMU fields, then CAPS and STATUS, no fault. Tried `CONFIG_STACK_SENTINEL`: that boot stopped before Bluetooth came up and USB dropped at the same time, so cause unknown; left off. `CONFIG_HW_STACK_PROTECTION` is unavailable (no MPU support in this port). |
+| 2026-10-20 | **magnet_app readings view** on the phone: the node screen's Readings card showed live time, battery, light, orientation and motion. The Devices list summary first decoded wrong (`24095 K`, header bytes read as readings) because Android concatenates the advert and scan-response blocks rather than merging them (§5.1); decoder fixed and checked on the phone: `multisensor · 94% · 0 lx · 5223 K · yaw …`. CCT at ~0 lux is noise; worth suppressing below a lux floor. |
 ` appended in the same notification, `bt_gatt_notify` rejected it and the reply vanished (CAPS with the app's `@a0005` tag hit this). Fixed with a strict `<`. Hanasu's `magnet_ble_zephyr.c` has the same `n <= chunk` line. Note: opening the serial monitor resets the board (RTS is wired to RESET), which drops any BLE link. The app does not display the advert readings yet; it would need a decoder for the §5.1 bytes or a `SENSE` panel. |
 | 2026-10-29 | **`magnet_app` shows the readings.** New `lib/magnet/multisense.dart` decodes the §5.1 manufacturer block, so the Devices list prints live `lux · CCT · yaw · SOC` under any multisensor **without connecting**; the node screen gained a Sensors card fed by a 5 s `SENSE` poll (`HcpClient.sense()`), with the heading-accuracy hint when the magnetometer is uncalibrated. Unit tests cover both decoders including the `0xFFFF`/`0x8000` sentinels and the 6-byte header-only advert (`test/magnet/multisense_test.dart`). Also fixed: **the node screen never watched the BLE link**, so a reboot — a reflash, or the battery taking over from USB — left it showing stale values while every command failed into a snackbar. It now watches `connectionState`, shows a banner, and retries the same address for 3 minutes (1/2/3/5 s backoff), the same policy `MeshSession` already used. |
 | 2026-10-29 | **Blue LED now says whether anyone is connected** (fw `0.4.1-m4`, **not yet built or flashed** — the Zephyr workspace is on the Windows bench): 1 Hz even blink while advertising, an 80 ms pulse every 2.5 s once a central connects (`hive_ble_connected()` is new). The main loop was `toggle + k_msleep(500)` with the 10 s report counted in LED ticks; it now runs the LED and the report off two independent wall-clock deadlines, so a variable LED period neither drifts the report nor gets its phase stretched by a sample. Connected is also the cheaper pattern (~3% duty vs 50%), which helps M5. |
@@ -266,7 +268,7 @@ prototype):
 
 Latest readings go in the scan response next to the name. **As built (M4):** the scan response carries
 manufacturer data under the same `0xFFFF`, holding the 6-byte header again plus 8 bytes of readings,
-because hosts merge advert and scan response per company ID (a readings-only block would hide the header):
+so the header survives however a host combines the two packets (see the note below the table):
 
 | Byte | Field |
 |---|---|
@@ -289,7 +291,15 @@ Name (13 bytes) + this block (18 bytes) fills the 31-byte scan response exactly.
 > ```
 >
 > `length - 8` is correct for both shapes (offset 6 for a lone 14-byte scan response, 12 for the
-> concatenated 20). A fixed offset 6 decodes the repeated header as data and reports `lux` 24095,
+> concatenated 20). Android (flutter_blue_plus, Galaxy S20 FE, 2026-10-20) concatenates too but keeps
+> the scan response's own company ID between the blocks — **22 bytes**:
+>
+> ```
+> 1f 5e 00 5e 16 00 | ff ff | 1f 5e 00 5e 16 00 00 00 43 0b 64 ff 01 00
+>    header          | 2nd id |  header again        lux   cct  yaw  st sig
+> ```
+>
+> `length - 8` lands on the readings there as well; bleak/Windows hands over the 14-byte block alone. A fixed offset 6 decodes the repeated header as data and reports `lux` 24095,
 > `cct` 25088 — plausible-looking numbers that are really the header's own bytes. Both
 > `scripts/ble_probe.py` and `magnet_app`'s decoder had this bug; fixed 2026-10-29.
 **The bitmap is detected, not hard-coded:** set from the boot-time bus probe, so a missing or

@@ -105,6 +105,32 @@ void main() {
       expect(r.summaryLine, '171°  ·  98%');
     });
 
+    test('Android-concatenated block keeps the second company id: still the last 8',
+        () {
+      // Captured on a Galaxy S20 FE (flutter_blue_plus), 2026-10-20. Android
+      // also concatenates, but leaves the scan response's own company id
+      // (ff ff) between the blocks: 6 + 2 + 14 = 22 bytes.
+      final List<int> onAir = <int>[
+        0x1f, 0x5e, 0x00, 0x5e, 0x16, 0x00, // header
+        0xff, 0xff, // scan response's company id
+        0x1f, 0x5e, 0x00, 0x5e, 0x16, 0x00, // header again
+        0x00, 0x00, 0x43, 0x0b, 0x64, 0xff, 0x01, 0x00, // readings
+      ];
+
+      final MultisenseReadings? r =
+          MultisenseReadings.decodeAdvert(<int, List<int>>{0xFFFF: onAir});
+
+      expect(r, isNotNull);
+      expect(r!.role, 15);
+      expect(r.socPct, 94);
+      expect(r.seq, 0x16);
+      expect(r.lux, 0); // a dark room, not "no reading"
+      expect(r.cct, 2883);
+      expect(r.yawDeg, -156);
+      expect(r.stability, MsStability.onTable);
+      expect(r.sigMotion, 0);
+    });
+
     test('sentinels mean "no reading", not zero', () {
       final MultisenseReadings? r =
           MultisenseReadings.decodeAdvert(<int, List<int>>{
