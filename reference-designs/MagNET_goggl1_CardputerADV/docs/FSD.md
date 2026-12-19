@@ -8,7 +8,9 @@ BLE tools and platform caches handle ASCII names reliably.
 installing under M5Launcher (§11, decisions 12 and 13). P0 bring-up is done (commit `081a780`).
 On the device since 2026-12-19, from P1 to P3 in part: network, clock, location, AMeDAS, forecast,
 r8 warnings, P2PQuake, the EEW link, the takeover screens and a first Platform face. Sound (chime, alarm, quiet hours)
-is in but its loudness is not measured (S6). Not yet: the Forth bundle and OTA port, BLE console, Sky and Clock faces, panel care.
+is in but its loudness is not measured (S6). Panel care (Active, Ambient with the sky, Night, orbit,
+04:00 refresh) and the weather on the ambient sky (rain, snow, wind, fog, stars, moon, lightning) are in;
+the wear counters are not. The Sky and Clock faces are in (tap to cycle). Not yet: the Forth bundle and OTA port. The BLE console is deferred (decision 14).
 **Companion:** [`UI-DESIGN-BRIEF.md`](UI-DESIGN-BRIEF.md) covers the look, the faces and the motion.
 This document covers what the device does, where the data comes from, and how the code is split.
 
@@ -84,7 +86,7 @@ on ESPIDFORTH. This is what it gives us:
 | `wx_words.c`: ipinfo→ip-api geolocation, Open-Meteo hourly, integer model, NVS cache, `geo!` override | **Extend** | Add daily sunrise and sunset, an optional `models=jma_seamless`, and 12 hourly slots |
 | `wx_sched.c`: one scheduler task, backoff, `hud-tick` hook, 200 ms `hud-anim` hook | **Extend** | Becomes `sched.c` with more jobs (§7) and new hooks (§9.3) |
 | `bundle.c`: capture, apply with rollback, store in NVS, re-apply at boot | **As is** | Raise the size cap. Faces plus saver will be 15–25 KB, more than goggl1's 6.7 KB |
-| `ble_console.c` (NUS `ok>` over BLE, 3-minute pairing window) | **Keep, gated** | Only if the DRAM budget allows (§10). Tear BLE down after WiFi is up, as the hive peers do |
+| `ble_console.c` (NUS `ok>` over BLE, 3-minute pairing window) | **Deferred** (2026-12-19, decision 14) | Not needed for now; Bluetooth is not compiled in. If it returns: only if the DRAM budget allows (§10). Tear BLE down after WiFi is up, as the hive peers do |
 | `ota_mnpkg.c`, `ota_words.c` (signed `.mnpkg`, rollback) | **Adapt** | New target string `tenki-dokei`. Under Launcher the verified image goes to the SD card, not to a second slot (§11.1) |
 | `ssd1309.c`, `goggle_words.c` | **Replace** | Two colour TFTs through M5GFX (§8) |
 | `forth/weather-hud/*.fs` | **Port the logic, not the pixels** | `first-rain`, `tmin`/`tmax`, the particle effects in `30-anim.fs` and the freshness rule carry over. Layouts are new |
@@ -174,6 +176,7 @@ IDs are for traceability in tests and in the UI brief.
 | SAV-4 | Brightness follows the sun (sunrise and sunset from FC-2) plus user quiet hours. There is no light sensor |
 | SAV-5 | The ambient animation draws the observed conditions: rain, snow, wind, fog, clear night. It is ported from goggl1 `30-anim.fs` |
 | SAV-6 | The bus is never saturated: the animation is capped so that touch polling and SD access keep their timing (§8.3) |
+| SAV-8 | The moon's phase is shown at night. Night mode: a small moon drawn in the night palette in the top right corner, with its age in days beside it (`月齢 10`), moving with the clock's orbit. Ambient after dark: a larger moon in natural colour in the top corner the date is not in, when the sky is clear. The phase is computed on the device from the date (mean synodic month, good to about half a day); it needs the clock but no network. Lit on the right while waxing, as seen from Japan |
 | SAV-7 | Any key, a tap or G0 returns to Active. The key that wakes the device is swallowed and does nothing else (Diana's rule) |
 
 ### 4.6 Interaction and settings
@@ -185,7 +188,7 @@ IDs are for traceability in tests and in the UI brief.
 | UI-3 | Location: auto (IP), search by name or postal code, or enter lat/lon |
 | UI-4 | Chime: per-tier on/off, volume, quiet hours, and a test (`chime-test`) |
 | UI-5 | WiFi: Diana-style setup (§11) and `wifi!` at `ok>` |
-| UI-6 | `ok>` prompt on USB, on the internal screen with the keyboard (Fn+`), and over BLE if it is kept |
+| UI-6 | `ok>` prompt on USB, on the internal screen with the keyboard (Fn+`), (BLE console deferred, decision 14) |
 
 ### 4.7 Start-up splash
 
@@ -468,8 +471,8 @@ ACTIVE ──2 min idle──▶ AMBIENT ──quiet hours or sunset+3 h──�
 | Mode | External BL | Internal BL | Content | Orbit |
 |---|---|---|---|---|
 | Active | 70 % | 70 % | Chosen face; console on internal | no |
-| Ambient | 45 % day / 25 % dusk | off after 60 s | Ambient face with animated sky | ±3 px every 2 min |
-| Night | 6–10 %, warm palette | off | Clock only, dim amber, no animation except a 1 px drift | ±4 px every 3 min |
+| Ambient | 60 % day / 45 % after dark (raised 2026-12-19: the sky was too dim to read) | off after 60 s | Ambient face with animated sky | ±3 px every 2 min |
+| Night | 6–10 %, warm palette | off | Clock, and the moon's phase with its age (SAV-8), dim amber, no animation except the orbit | ±4 px every 3 min |
 | Alert | 100 % (T0) / 85 % (T1) | 100 % | Takeover, then a badge | no (≤ 10 min until acknowledged) |
 
 **On "preserving" the panels.** Neither panel can burn in the way an OLED does. LCDs can retain an
@@ -694,6 +697,7 @@ spikes S2 and S3.
 
 | 12 | Install route | **Under M5Launcher**, so other apps stay one menu away. Development installs over USB with `tools/deploy.sh`; esptool is never used on this unit (§11.1) |
 | 13 | JMA tables and updates | **Tables compiled into the app**, with an SD override. **Updates are verified by the app, installed by Launcher** from the SD card (§11.1). *Proposed 2026-12-19, for your review* |
+| 14 | BLE console | **Deferred** (2026-12-19): not needed for now. Bluetooth stays out of the build, which leaves its RAM to the weather effects and the two TLS connections |
 
 No questions are open except the review of decision 13. The chime motif (more 和 or not) will be chosen by ear once the device
 makes sound.

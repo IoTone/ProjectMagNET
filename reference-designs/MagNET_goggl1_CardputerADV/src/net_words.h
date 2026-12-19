@@ -56,6 +56,9 @@ void     clock_local_hm(int *h, int *m);
 uint32_t clock_local_unix(void);          /* unix + UTC offset, for gmtime_r */
 
 /* NVS helpers used by the geo/wx modules too */
+void net_tls_gate_take(void);     /* one TLS handshake at a time; see net_words.c */
+void net_tls_gate_give(void);
+
 bool kv_get_str(const char *key, char *out, size_t cap);
 void kv_set_str(const char *key, const char *val);
 bool kv_get_i32(const char *key, int32_t *out);

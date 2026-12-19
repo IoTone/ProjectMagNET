@@ -15,7 +15,8 @@
 extern "C" {
 #endif
 void face_start(void);
-void face_invalidate(void);     /* redraw everything on the next pass */
+void face_invalidate(void);
+void face_register_words(void);   /* mode.  face-mode!  idle!  panel-refresh */     /* redraw everything on the next pass */
 #ifdef __cplusplus
 }
 #endif

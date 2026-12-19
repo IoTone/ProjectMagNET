@@ -43,7 +43,7 @@ static const char *TAG = "snd";
  * full scale until spike S6 measures it. */
 static int s_safe_pct = 50;                 /* snd-max! */
 static int s_chime_pct = 35, s_alarm_pct = 80;   /* of the safe maximum (FSD §6.3) */
-static int s_quiet_from = 22, s_quiet_to = 7;
+static int s_quiet_from = 23, s_quiet_to = 7;     /* decision 10 */
 
 enum { CMD_CHIME = 1, CMD_ALARM_BURST };
 static QueueHandle_t s_q;

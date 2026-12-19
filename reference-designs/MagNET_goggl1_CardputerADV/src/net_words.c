@@ -16,6 +16,7 @@
 #include <sys/time.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
 #include "esp_log.h"
@@ -222,6 +223,25 @@ static esp_err_t on_http(esp_http_client_event_t *e)
     return ESP_OK;
 }
 
+/* One TLS handshake at a time. A handshake is the hungriest moment for RAM
+ * (FSD §10), and at boot three wanted to run together: the EEW link and two
+ * fetches. The EEW link takes the gate only while it connects; once idle it
+ * costs little and fetches run beside it. */
+static SemaphoreHandle_t s_tls_gate;
+void net_tls_gate_take(void)
+{
+    if (!s_tls_gate) {
+        static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+        SemaphoreHandle_t m = xSemaphoreCreateMutex();
+        taskENTER_CRITICAL(&mux);
+        if (!s_tls_gate) { s_tls_gate = m; m = NULL; }
+        taskEXIT_CRITICAL(&mux);
+        if (m) vSemaphoreDelete(m);
+    }
+    xSemaphoreTake(s_tls_gate, portMAX_DELAY);
+}
+void net_tls_gate_give(void) { if (s_tls_gate) xSemaphoreGive(s_tls_gate); }
+
 int net_http_get(const char *url, char *buf, size_t cap)
 {
     if (!net_ok()) return -1;
@@ -234,13 +254,15 @@ int net_http_get(const char *url, char *buf, size_t cap)
         .crt_bundle_attach = esp_crt_bundle_attach,
         .buffer_size       = 1024,
     };
+    net_tls_gate_take();
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (!c) return -1;
+    if (!c) { net_tls_gate_give(); return -1; }
     esp_http_client_set_header(c, "Accept", "application/json");
     esp_http_client_set_header(c, "User-Agent", "tenki-dokei/" TENKI_VERSION);
     esp_err_t err = esp_http_client_perform(c);
     int status = esp_http_client_get_status_code(c);
     esp_http_client_cleanup(c);
+    net_tls_gate_give();
     buf[sink.len] = '\0';
     if (err != ESP_OK) { ESP_LOGE(TAG, "GET %s: %s", url, esp_err_to_name(err)); return -1; }
     if (status != 200)  { ESP_LOGE(TAG, "GET %s: HTTP %d", url, status); return -1; }
@@ -277,13 +299,15 @@ int net_http_stream(const char *url, char *etag, net_sink_fn on_data, void *ctx)
         .crt_bundle_attach = esp_crt_bundle_attach,
         .buffer_size       = 1024,
     };
+    net_tls_gate_take();
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (!c) return -1;
+    if (!c) { net_tls_gate_give(); return -1; }
     esp_http_client_set_header(c, "User-Agent", "tenki-dokei/" TENKI_VERSION);
     if (sent[0]) esp_http_client_set_header(c, "If-None-Match", sent);
     esp_err_t err = esp_http_client_perform(c);
     int status = esp_http_client_get_status_code(c);
     esp_http_client_cleanup(c);
+    net_tls_gate_give();
     if (err != ESP_OK) { ESP_LOGE(TAG, "GET %s: %s", url, esp_err_to_name(err)); return -1; }
     if (etag && status != 200) strcpy(etag, sent);   /* keep the old tag on 304 or errors */
     return status;

@@ -255,7 +255,10 @@ static void eew_session(void)
     esp_tls_cfg_t cfg = { .crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = 10000, .non_block = false };
     s_tls = esp_tls_init();
     if (!s_tls) return;
-    if (esp_tls_conn_new_sync("ws-api.wolfx.jp", 15, 443, &cfg, s_tls) != 1) goto out;
+    net_tls_gate_take();
+    int up = esp_tls_conn_new_sync("ws-api.wolfx.jp", 15, 443, &cfg, s_tls);
+    net_tls_gate_give();
+    if (up != 1) goto out;
     {   /* reads give up after a second, so a dead link is noticed (no frame for 150 s) */
         int fd = -1;
         struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };

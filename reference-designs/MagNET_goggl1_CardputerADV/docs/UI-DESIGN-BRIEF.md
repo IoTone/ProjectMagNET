@@ -219,7 +219,8 @@ are spared static images (SAV-1 … SAV-7).
   - snow: slow flakes with sideways drift
   - wind ≥ 8 m/s: long faint streaks
   - fog: two translucent bands drifting
-  - clear night: stars that twinkle slowly; the moon's phase is computed on the device
+  - clear night: stars that twinkle slowly, and the moon with its phase (17 px radius, in the top
+    corner the date is not in); the phase is computed on the device
   - thunder: a single soft flash of the sky gradient every 20–40 s (no strobe)
 - **The clock floats:** pixel orbit ±3 px every 2 min (SAV-2), and the layout mirrors left and
   right every 30 min (the date moves to the other side).
@@ -230,6 +231,10 @@ are spared static images (SAV-1 … SAV-7).
 
 - The Clock face with digits in `night` amber at 6–10 % backlight, a pure `bg` background, and no
   particles. Moving only by orbit (±4 px every 3 min).
+- **The moon's phase** sits in the top right corner: a 12 px-radius disc with the lit part in
+  `night` amber and the dark part just visible, and its age to the left in small dim type
+  (`月齢 10`). It is the one thing besides the time that Night shows: it changes slowly, it is
+  what the sky outside looks like, and it costs no light. It orbits with the clock.
 - An active T2 badge shows as a single small amber dot next to the minutes. T1 and T0 still take
   over (FSD §6.2).
 

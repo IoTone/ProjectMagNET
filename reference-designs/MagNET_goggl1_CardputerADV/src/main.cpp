@@ -85,6 +85,7 @@ extern "C" void app_main(void)
     net_register_words();
     quake_register_words();
     snd_register_words();
+    face_register_words();
     wx_register_words();
     sched_register_words();
     alerts_register_words();
