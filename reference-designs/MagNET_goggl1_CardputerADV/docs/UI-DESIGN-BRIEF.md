@@ -336,8 +336,9 @@ So the splash is also the first diagnostic screen, and it costs nothing extra.
   draw time.
 - **The gear is shapes:** 16 teeth, a rim, four window slots between diagonal spokes, a hub and a
   hole. Its geometry was measured from the logo and is in the header. Each frame redraws only its
-  48×48 box, testing each pixel against the shape with 3×3 supersampling. A polar lookup table
-  for that box (about 9 KB) is allocated for the splash and freed after it.
+  52×52 box, testing each pixel against the shape with 2×2 supersampling. A polar lookup table
+  for that box (32 KB: radius and angle for each subsample) is allocated for the splash, before
+  WiFi or BLE exist, and freed after it.
 - **The sweep only draws new columns** each frame, so the bus cost is a few hundred pixels a
   frame. The grid, the sweep and the gear all run at 20 fps.
 - Palette: ground `#0E2D68`, grid `#183F80` / `#215096`, ink levels `#4670B8`, `#8DB4F0`,

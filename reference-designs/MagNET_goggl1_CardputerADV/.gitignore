@@ -1,0 +1,9 @@
+.pio/
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+# generated from sdkconfig.defaults; delete it after editing those (PlatformIO caches it)
+sdkconfig.cardputer_adv
+.DS_Store
+dist/

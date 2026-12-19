@@ -1,0 +1,24 @@
+# 天気時計 on the Cardputer-Adv: ESP32-S3FN8, 8 MB flash, NO PSRAM.
+
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# No PSRAM on the Cardputer-Adv. Kconfig needs this exact "is not set" form.
+# CONFIG_SPIRAM is not set
+
+# The USB-C port is the S3's USB-serial-JTAG
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# SD card: FAT with long file names
+CONFIG_FATFS_LFN_HEAP=y
+
+# OTA rollback from the start (FSD section 11); the app confirms itself
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Not used yet in P0; BLE, WiFi and TLS arrive in P1 (FSD section 12)
+CONFIG_LWIP_IPV6=n
